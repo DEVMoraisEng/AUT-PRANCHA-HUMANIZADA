@@ -1,7 +1,7 @@
 name: Publicar na Cloudflare (interno)
 
 # Publica o site no endereço interno (portal.moraisengenhariaeconstrucao.com/AUT-PRANCHA-HUMANIZADA/), atrás do Cloudflare Access.
-# Convive com o GitHub Pages até a virada; os passos do Pages só saem depois dela (Tarefa 9).
+# Convive com o GitHub Pages até a virada. Sem os segredos da Cloudflare a publicação é PULADA com aviso (rodada verde).
 on:
   push:
     branches: [main]
@@ -23,15 +23,32 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main                    # em workflow_run, pega o commit que o robô acabou de enviar
+      - name: Conferir segredos da Cloudflare
+        id: cf
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "ativo=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Segredos da Cloudflare ainda não existem neste repositório: publicação na nuvem PULADA."
+          fi
       - uses: actions/setup-python@v5
+        if: steps.cf.outputs.ativo == 'true'
         with:
           python-version: "3.11"
       - uses: actions/setup-node@v4
+        if: steps.cf.outputs.ativo == 'true'
         with:
           node-version: "22"
+      # a pasta final só existe se a montagem e as conferências passaram; se falhar, o passo fica vermelho
       - name: Montar a pasta do site
+        id: montar
+        if: steps.cf.outputs.ativo == 'true'
         run: python nuvem/montar_site.py interno . AUT-PRANCHA-HUMANIZADA nuvem/site
       - name: Publicar na Cloudflare
+        if: steps.cf.outputs.ativo == 'true' && steps.montar.outcome == 'success'
         run: npx --yes wrangler@4.171.0 deploy -c nuvem/wrangler.jsonc
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

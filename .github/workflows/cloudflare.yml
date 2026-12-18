@@ -46,6 +46,9 @@ jobs:
       - name: Montar a pasta do site
         id: montar
         if: steps.cf.outputs.ativo == 'true'
+        env:
+          # o gerador baixa app/*.py e o timbrado .docx dentro do navegador; sem isso eles ficam fora do site (HTTP 404)
+          MONTAR_EXT_EXTRA: ".py,.docx"
         run: python nuvem/montar_site.py interno . AUT-PRANCHA-HUMANIZADA nuvem/site
       - name: Publicar na Cloudflare
         if: steps.cf.outputs.ativo == 'true' && steps.montar.outcome == 'success'

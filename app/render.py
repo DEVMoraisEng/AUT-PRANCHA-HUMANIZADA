@@ -946,8 +946,10 @@ def tipo_do_objeto(o):
     # louça/metal (PlumbingFixtures) é a CUBA, mesmo que a família se chame
     # "Bancada cozinha com cuba": a bancada de verdade é o Casework. Tratada
     # como bancada ela virava um 2º tampo e a bancada real ganhava outra cuba.
+    # Torneira não é cuba: 'TORNEIRA BM LAVATORIO' caía aqui, virava uma cuba
+    # de 12 x 22 cm e ainda impedia a bancada de desenhar a cuba real do furo.
     if norm(o.get('categoria', '')) == 'PLUMBINGFIXTURES' and re.search(r'CUBA|PIA\b|SINK|LAVATORIO', t) \
-            and not re.search(r'TANQUE', t):
+            and not re.search(r'TANQUE|TORNEIRA|MISTURADOR|FAUCET', t):
         return 'cuba', 3
     for rx, nome, camada in CATALOGO:
         if re.search(norm(rx), t):
@@ -1407,6 +1409,107 @@ def _arco(tela, d, c, r, p0, p1, cor, larg):
 
 
 MAPA_TABELA = {'ceramica50': 'ceramica', 'porcelanato60': 'porcelanato'}
+
+
+def _casco(pts):
+    """Contorno convexo (cadeia monotônica) de uma lista de (x, y)."""
+    pts = sorted(set((round(float(x), 4), round(float(y), 4)) for x, y in pts))
+    if len(pts) < 3:
+        return pts
+
+    def giro(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    baixo, cima = [], []
+    for p in pts:
+        while len(baixo) >= 2 and giro(baixo[-2], baixo[-1], p) <= 0:
+            baixo.pop()
+        baixo.append(p)
+    for p in reversed(pts):
+        while len(cima) >= 2 and giro(cima[-2], cima[-1], p) <= 0:
+            cima.pop()
+        cima.append(p)
+    return [list(p) for p in baixo[:-1] + cima[:-1]]
+
+
+def limite_do_lote(ficha):
+    """Anel do terreno da casa, em metros.
+
+    'lote' da ficha quando ele existe e é do tamanho da casa; senão, o contorno
+    convexo dos ambientes e das paredes/muros que cruzam a faixa da casa (o
+    muro de divisa fecha o lote). Parede do vizinho e terreno do loteamento
+    inteiro ficam de fora pela mesma regra do enquadramento (_limites)."""
+    xs = [p[0] for a in ficha.get('ambientes') or [] for anel in a.get('contorno') or [] for p in anel]
+    if not xs:
+        return None
+    ax0, ax1 = min(xs), max(xs)
+    larg = ax1 - ax0
+    for item in ficha.get('lote') or []:
+        for anel in _aneis_de(item):
+            try:
+                px = [float(p[0]) for p in anel]
+            except (TypeError, ValueError, IndexError):
+                continue
+            if len(anel) >= 3 and max(px) - min(px) <= 1.5 * larg + 1.0:
+                return [[float(p[0]), float(p[1])] for p in anel]
+    pts = [tuple(p) for a in ficha.get('ambientes') or [] for anel in a.get('contorno') or [] for p in anel]
+    for item in ficha.get('paredes') or []:
+        for anel in _aneis_de(item):
+            try:
+                px = [float(p[0]) for p in anel]
+                py = [float(p[1]) for p in anel]
+            except (TypeError, ValueError, IndexError):
+                continue
+            if not px or max(px) - min(px) > 1.5 * larg + 1.0:
+                continue
+            if min(max(px), ax1) - max(min(px), ax0) > 0.05:
+                pts.extend(zip(px, py))
+    casco = _casco(pts)
+    return casco if len(casco) >= 3 else None
+
+
+def _fracao_dentro(aneis, limite, n=15):
+    """Fração da região (anel externo menos furos) que cai dentro do limite."""
+    ext = aneis[0]
+    xs = [p[0] for p in ext]
+    ys = [p[1] for p in ext]
+    dentro = total = 0
+    for i in range(n):
+        for j in range(n):
+            x = min(xs) + (max(xs) - min(xs)) * (i + 0.5) / n
+            y = min(ys) + (max(ys) - min(ys)) * (j + 0.5) / n
+            if sum(1 for r in aneis if _dentro(x, y, r)) % 2 != 1:
+                continue
+            total += 1
+            dentro += _dentro(x, y, limite)
+    return dentro / float(total) if total else 1.0
+
+
+def recortar_ao_lote(ficha):
+    """Tira da ficha o piso que fica FORA do terreno (faixa de grama da
+    calçada, canteiro do passeio): não é da casa, não vai para a prancha, não
+    ganha etiqueta JARDIM e não estica o enquadramento. Região com mais da
+    metade fora do lote sai; o resto fica como o Revit mandou."""
+    limite = limite_do_lote(ficha)
+    if not limite or not ficha.get('pisos'):
+        return ficha
+    pisos = []
+    mudou = False
+    for p in ficha.get('pisos') or []:
+        regioes = _regioes(p.get('contorno') or [])
+        ficam = [aneis for aneis, _a in regioes if _fracao_dentro(aneis, limite) >= 0.5]
+        if len(ficam) == len(regioes):
+            pisos.append(p)
+            continue
+        mudou = True
+        if ficam:
+            p = dict(p)
+            p['contorno'] = [anel for aneis in ficam for anel in aneis]
+            pisos.append(p)
+    if not mudou:
+        return ficha
+    ficha = dict(ficha)
+    ficha['pisos'] = pisos
+    return ficha
 
 
 def renderizar(ficha, px_m=None, max_px=5200, margem_m=0.25, rotulos=True, fonte=None, fonte_bold=None,

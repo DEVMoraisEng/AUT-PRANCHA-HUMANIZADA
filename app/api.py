@@ -88,7 +88,14 @@ def _ficha_v4(ficha_txt):
             d = json.loads(ficha_txt)
         except Exception:
             return None
-    return d if d.get("paredes") else None
+    if not d.get("paredes"):
+        return None
+    # grama da calçada / canteiro do passeio fica fora do muro: não é da casa
+    try:
+        return render.recortar_ao_lote(d)
+    except Exception as ex:
+        print("recorte ao lote ignorado:", ex)
+        return d
 
 
 def _par_da_ficha(fv4, amb):
